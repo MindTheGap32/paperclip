@@ -188,6 +188,22 @@ async function buildClaudeRuntimeConfig(input: ClaudeExecutionInput): Promise<Cl
   if (approvalStatus) {
     env.PAPERCLIP_APPROVAL_STATUS = approvalStatus;
   }
+
+  // Telegram bridge — pass message text and sender directly to agent
+  const telegramMessageText =
+    typeof context.telegramMessageText === "string" && context.telegramMessageText.trim().length > 0
+      ? context.telegramMessageText.trim()
+      : null;
+  const telegramSenderName =
+    typeof context.telegramSenderName === "string" && context.telegramSenderName.trim().length > 0
+      ? context.telegramSenderName.trim()
+      : null;
+  if (telegramMessageText) {
+    env.PAPERCLIP_TELEGRAM_MESSAGE = telegramMessageText;
+  }
+  if (telegramSenderName) {
+    env.PAPERCLIP_TELEGRAM_SENDER = telegramSenderName;
+  }
   if (linkedIssueIds.length > 0) {
     env.PAPERCLIP_LINKED_ISSUE_IDS = linkedIssueIds.join(",");
   }
@@ -363,7 +379,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
       `[paperclip] Claude session "${runtimeSessionId}" was saved for cwd "${runtimeSessionCwd}" and will not be resumed in "${cwd}".\n`,
     );
   }
-  const prompt = renderTemplate(promptTemplate, {
+  let prompt = renderTemplate(promptTemplate, {
     agentId: agent.id,
     companyId: agent.companyId,
     runId,
@@ -372,6 +388,21 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     run: { id: runId, source: "on_demand" },
     context,
   });
+
+  // Telegram bridge — inject message directly into the prompt so the agent
+  // sees it immediately without needing to poll or read env vars.
+  const tgMessageText =
+    typeof context.telegramMessageText === "string" && context.telegramMessageText.trim().length > 0
+      ? context.telegramMessageText.trim()
+      : null;
+  const tgSenderName =
+    typeof context.telegramSenderName === "string" && context.telegramSenderName.trim().length > 0
+      ? context.telegramSenderName.trim()
+      : null;
+  if (tgMessageText) {
+    const sender = tgSenderName ?? "User";
+    prompt += `\n\n---\nYou were woken by a Telegram message from ${sender}:\n\n"${tgMessageText}"\n\nRead and respond to this message. Send your reply via Telegram (./scripts/tg-send.sh). Also check for any other new messages with ./scripts/tg-read.sh before proceeding with your regular heartbeat tasks.`;
+  }
 
   const buildClaudeArgs = (resumeSessionId: string | null) => {
     const args = ["--print", "-", "--output-format", "stream-json", "--verbose"];

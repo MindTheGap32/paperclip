@@ -25,7 +25,7 @@ import { createApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { logger } from "./middleware/logger.js";
 import { setupLiveEventsWebSocketServer } from "./realtime/live-events-ws.js";
-import { heartbeatService, reconcilePersistedRuntimeServicesOnStartup } from "./services/index.js";
+import { heartbeatService, reconcilePersistedRuntimeServicesOnStartup, telegramBridgeService } from "./services/index.js";
 import { createStorageServiceFromConfig } from "./storage/index.js";
 import { printStartupBanner } from "./startup-banner.js";
 import { getBoardClaimWarningUrl, initializeBoardClaimChallenge } from "./board-claim.js";
@@ -537,7 +537,25 @@ export async function startServer(): Promise<StartedServer> {
         });
     }, config.heartbeatSchedulerIntervalMs);
   }
-  
+
+  // Telegram Bridge — poll for incoming messages and wake agents
+  if (process.env.PAPERCLIP_TELEGRAM_BRIDGE !== "false") {
+    const heartbeat = heartbeatService(db as any);
+    const telegramBridge = telegramBridgeService(db as any, heartbeat);
+    const telegramPollMs = Math.max(
+      2000,
+      Number(process.env.PAPERCLIP_TELEGRAM_POLL_MS) || 5000,
+    );
+
+    logger.info({ pollIntervalMs: telegramPollMs }, "Telegram bridge enabled");
+
+    setInterval(() => {
+      void telegramBridge.poll().catch((err) => {
+        logger.error({ err }, "Telegram bridge poll failed");
+      });
+    }, telegramPollMs);
+  }
+
   if (config.databaseBackupEnabled) {
     const backupIntervalMs = config.databaseBackupIntervalMinutes * 60 * 1000;
     let backupInFlight = false;
